@@ -1,20 +1,25 @@
 "use client"
 
-import { useState } from "react"
+import { Suspense, useState } from "react"
 import { signIn } from "next-auth/react"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import Link from "next/link"
 import { getAuthenticationOptions } from "@/app/actions/webauthn-login"
 import { sendEmailOTP } from "@/app/actions/2fa"
 import { startAuthentication } from "@simplewebauthn/browser"
+import { getAuthErrorMessage } from "@/lib/authErrors"
 
-export default function Login() {
+function LoginForm() {
+  const searchParams = useSearchParams()
+  const urlError = searchParams.get("error")
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
   const [totp, setTotp] = useState("")
   const [is2faStep, setIs2faStep] = useState(false)
   const [twoFactorMethod, setTwoFactorMethod] = useState(null)
-  const [error, setError] = useState("")
+  // Auth.js redirects back with ?error=<code>; show it as a readable message.
+  const [error, setError] = useState(() => getAuthErrorMessage(urlError))
+  const [oauthLoading, setOauthLoading] = useState(null)
   const router = useRouter()
 
   const handleSubmit = async (e) => {
@@ -28,7 +33,7 @@ export default function Login() {
       redirect: false,
     })
 
-    if (result.error) {
+    if (result?.error) {
       if (result.error === "2FA_REQUIRED_TOTP") {
         setIs2faStep(true)
         setTwoFactorMethod("TOTP")
@@ -37,7 +42,6 @@ export default function Login() {
         setIs2faStep(true)
         setTwoFactorMethod("EMAIL")
         setError("")
-        // Send the email OTP!
         await sendEmailOTP(email)
       } else if (result.error === "INVALID_2FA") {
         setError("Invalid code. Please try again.")
@@ -47,6 +51,22 @@ export default function Login() {
     } else {
       router.push("/")
       router.refresh()
+    }
+  }
+
+  const handleOAuthSignIn = async (provider) => {
+    setError("")
+    setOauthLoading(provider)
+    try {
+      const result = await signIn(provider, { callbackUrl: "/" })
+      if (result?.error) {
+        setError(getAuthErrorMessage(result.error))
+        setOauthLoading(null)
+      }
+    } catch (err) {
+      console.error(`Error signing in with ${provider}:`, err)
+      setError(getAuthErrorMessage("OAuthSignin"))
+      setOauthLoading(null)
     }
   }
 
@@ -65,14 +85,14 @@ export default function Login() {
       }
 
       const authResp = await startAuthentication(options)
-      
+
       const result = await signIn("credentials", {
         email,
         passkeyResponse: JSON.stringify(authResp),
         redirect: false,
       })
 
-      if (result.error) {
+      if (result?.error) {
         setError(result.error === "PASSKEY_VERIFICATION_FAILED" ? "Passkey verification failed." : "Login failed.")
       } else {
         router.push("/")
@@ -80,7 +100,7 @@ export default function Login() {
       }
     } catch (err) {
       console.error(err)
-      if (err.name === 'NotAllowedError') {
+      if (err.name === "NotAllowedError") {
         setError("Passkey login cancelled.")
       } else {
         setError("Error during Passkey login.")
@@ -97,7 +117,7 @@ export default function Login() {
         </p>
 
         {error && (
-          <div style={{ background: "#fee2e2", color: "#b91c1c", padding: "12px", borderRadius: "8px", marginBottom: "16px", fontSize: "13px" }}>
+          <div role="alert" style={{ background: "#fee2e2", color: "#b91c1c", padding: "12px", borderRadius: "8px", marginBottom: "16px", fontSize: "13px" }}>
             {error}
           </div>
         )}
@@ -107,22 +127,22 @@ export default function Login() {
             <>
               <div>
                 <label style={{ display: "block", fontSize: "12px", fontWeight: "500", marginBottom: "6px" }}>Email</label>
-                <input 
-                  type="email" 
+                <input
+                  type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   style={{ width: "100%", padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-secondary)", background: "var(--bg-secondary)", color: "var(--text-primary)" }}
-                  required 
+                  required
                 />
               </div>
               <div>
                 <label style={{ display: "block", fontSize: "12px", fontWeight: "500", marginBottom: "6px" }}>Password</label>
-                <input 
-                  type="password" 
+                <input
+                  type="password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   style={{ width: "100%", padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-secondary)", background: "var(--bg-secondary)", color: "var(--text-primary)" }}
-                  required 
+                  required
                 />
               </div>
             </>
@@ -136,27 +156,27 @@ export default function Login() {
                   We've sent a 6-digit code to <strong>{email}</strong>. (Check your server logs in dev mode)
                 </p>
               )}
-              <input 
-                type="text" 
+              <input
+                type="text"
                 value={totp}
-                onChange={(e) => setTotp(e.target.value.replace(/\D/g, '').substring(0, 6))}
+                onChange={(e) => setTotp(e.target.value.replace(/\D/g, "").substring(0, 6))}
                 placeholder="6-digit code"
                 style={{ width: "100%", padding: "10px 14px", borderRadius: "8px", border: "1px solid var(--border-secondary)", background: "var(--bg-secondary)", color: "var(--text-primary)", letterSpacing: "2px", textAlign: "center", fontSize: "20px" }}
-                required 
+                required
                 pattern="\d{6}"
               />
             </div>
           )}
-          
+
           <button type="submit" className="btn btn-primary btn-full" style={{ marginTop: "8px" }}>
             {is2faStep ? "Verify Code" : "Sign In"}
           </button>
-          
+
           {is2faStep && (
-            <button 
-              type="button" 
-              onClick={() => { setIs2faStep(false); setTotp(""); }} 
-              className="btn btn-ghost btn-full" 
+            <button
+              type="button"
+              onClick={() => { setIs2faStep(false); setTotp(""); }}
+              className="btn btn-ghost btn-full"
               style={{ marginTop: "-8px" }}
             >
               Back to login
@@ -170,31 +190,34 @@ export default function Login() {
             <span style={{ fontSize: "12px", color: "var(--text-tertiary)" }}>OR</span>
             <hr style={{ flex: 1, borderColor: "var(--border-secondary)" }} />
           </div>
-          
-          <button 
-            type="button" 
-            onClick={() => signIn("github", { callbackUrl: "/" })}
-            className="btn btn-ghost btn-full" 
+
+          <button
+            type="button"
+            onClick={() => handleOAuthSignIn("github")}
+            disabled={oauthLoading !== null}
+            className="btn btn-ghost btn-full"
             style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", border: "1px solid var(--border-secondary)" }}
           >
             <i className="ti ti-brand-github" style={{ fontSize: "18px" }}></i>
-            Sign in with GitHub
+            {oauthLoading === "github" ? "Connecting to GitHub..." : "Sign in with GitHub"}
           </button>
 
-          <button 
-            type="button" 
-            onClick={() => signIn("google", { callbackUrl: "/" })}
-            className="btn btn-ghost btn-full" 
+          <button
+            type="button"
+            onClick={() => handleOAuthSignIn("google")}
+            disabled={oauthLoading !== null}
+            className="btn btn-ghost btn-full"
             style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", border: "1px solid var(--border-secondary)" }}
           >
             <i className="ti ti-brand-google" style={{ fontSize: "18px" }}></i>
-            Sign in with Google
+            {oauthLoading === "google" ? "Connecting to Google..." : "Sign in with Google"}
           </button>
-          
-          <button 
-            type="button" 
+
+          <button
+            type="button"
             onClick={handlePasskeyLogin}
-            className="btn btn-ghost btn-full" 
+            disabled={oauthLoading !== null}
+            className="btn btn-ghost btn-full"
             style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", border: "1px solid var(--border-secondary)" }}
           >
             <i className="ti ti-fingerprint" style={{ fontSize: "18px" }}></i>
@@ -212,5 +235,13 @@ export default function Login() {
         </div>
       </div>
     </div>
+  )
+}
+
+export default function Login() {
+  return (
+    <Suspense fallback={<div className="container" style={{ padding: "60px 0", maxWidth: "400px" }}><div className="card">Loading...</div></div>}>
+      <LoginForm />
+    </Suspense>
   )
 }

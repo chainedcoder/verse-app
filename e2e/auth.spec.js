@@ -71,4 +71,33 @@ test.describe('Authentication Flow', () => {
     await expect(page.getByRole('button', { name: /Sign in with Google/i })).toBeVisible();
     await expect(page.getByRole('button', { name: /Sign in with GitHub/i })).toBeVisible();
   });
+
+  test('login page surfaces OAuth error messages and Google provider initiates OAuth redirect', async ({ page, request }) => {
+    // Verify error banner renders when redirected with an auth error query param
+    await page.goto('/login?error=OAuthAccountNotLinked');
+    await expect(page.getByRole('alert').filter({ hasText: /already exists/i })).toBeVisible();
+
+    // Verify Google provider is registered in NextAuth
+    const providersRes = await request.get('/api/auth/providers');
+    expect(providersRes.ok()).toBeTruthy();
+    const providers = await providersRes.json();
+    expect(providers.google).toBeTruthy();
+    expect(providers.google.id).toBe('google');
+
+    // Verify POST /api/auth/signin/google generates a valid Google OAuth authorization URL
+    const csrfRes = await request.get('/api/auth/csrf');
+    const { csrfToken } = await csrfRes.json();
+    const signInRes = await request.post('/api/auth/signin/google', {
+      headers: { 'X-Auth-Return-Redirect': '1' },
+      form: {
+        csrfToken,
+        callbackUrl: '/',
+      },
+    });
+    expect(signInRes.ok()).toBeTruthy();
+    const body = await signInRes.json();
+    expect(body.url).toMatch(/^https:\/\/accounts\.google\.com\/o\/oauth2\/v2\/auth/);
+    expect(body.url).toContain('scope=openid+profile+email');
+    expect(body.url).toContain('prompt=select_account');
+  });
 });

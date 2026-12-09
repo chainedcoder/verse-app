@@ -3,7 +3,7 @@
 import React, { useRef, useState, useLayoutEffect } from "react"
 
 import CreativeLayout from "./CreativeLayout"
-import { CREATIVE_LAYOUTS } from "@/lib/exportLayouts"
+import { CREATIVE_LAYOUTS, getLayoutMeta } from "@/lib/exportLayouts"
 
 export const SIZE_PRESETS = [
   { id: "square", w: 1080, h: 1080, name: "Square (1:1)" },
@@ -12,11 +12,30 @@ export const SIZE_PRESETS = [
   { id: "tablet", w: 1536, h: 2048, name: "Tablet (3:4)" }
 ]
 
-export function ExportNode({ poem, author, template, colors, width, height, showAuthor = true, displayAuthor }) {
+export function ExportNode({
+  poem,
+  author,
+  template,
+  colors,
+  width,
+  height,
+  showAuthor = true,
+  displayAuthor,
+  showTitle = true,
+  titlePosition,
+  showDecorText = true,
+  decorText,
+}) {
   const c = colors
   const padding = width * 0.08
+  const meta = getLayoutMeta(template)
+  const resolvedTitlePos = titlePosition || meta.defaultTitlePosition || "top"
+  const isBottomTitle = resolvedTitlePos === "bottom"
 
   const displayAuthorName = displayAuthor ?? (poem.customAuthorName || author?.name || "Anonymous")
+  const activeDecor = showDecorText
+    ? ((decorText !== undefined && decorText !== null ? decorText : (meta.defaultDecorText || ""))).trim()
+    : ""
 
   const exportPrefs = typeof author?.exportPreferences === 'string'
     ? JSON.parse(author.exportPreferences)
@@ -66,7 +85,7 @@ export function ExportNode({ poem, author, template, colors, width, height, show
       const naturalHeight = el.scrollHeight;
 
       if (naturalHeight > height) {
-        // We add a tiny buffer (e.g. 0.98) so it doesn't touch the exact pixel edge
+        // Add a small buffer so artwork never touches the exact pixel edge
         setScale((height / naturalHeight) * 0.96);
       } else {
         setScale(1);
@@ -76,7 +95,7 @@ export function ExportNode({ poem, author, template, colors, width, height, show
     } else {
       setScale(1);
     }
-  }, [poem.fullText, width, height, template]);
+  }, [poem.title, poem.fullText, width, height, template, showTitle, resolvedTitlePos, showDecorText, activeDecor, showAuthor, displayAuthorName]);
 
   const outerStyle = {
     width: `${width}px`,
@@ -109,7 +128,18 @@ export function ExportNode({ poem, author, template, colors, width, height, show
     return (
       <div style={outerStyle}>
         <div ref={innerRef} style={innerStyle}>
-          <CreativeLayout template={template} colors={c} poem={poem} width={width} showAuthor={showAuthor} displayAuthor={displayAuthorName} />
+          <CreativeLayout
+            template={template}
+            colors={c}
+            poem={poem}
+            width={width}
+            showAuthor={showAuthor}
+            displayAuthor={displayAuthorName}
+            showTitle={showTitle}
+            titlePosition={resolvedTitlePos}
+            showDecorText={showDecorText}
+            decorText={decorText}
+          />
         </div>
         {renderWatermark()}
       </div>
@@ -117,20 +147,25 @@ export function ExportNode({ poem, author, template, colors, width, height, show
   }
 
   if (template === "siteview") {
+    const titleNode = showTitle ? (
+      <h1 style={{ color: c.accent, fontSize: `${Math.max(42, width * 0.06)}px`, fontWeight: "bold", margin: isBottomTitle ? `${padding * 0.85}px 0 0 0` : `0 0 ${padding}px 0`, textAlign: "left", whiteSpace: "pre-wrap", wordWrap: "break-word" }}>
+        {poem.title}
+      </h1>
+    ) : null
+
     return (
       <div style={outerStyle}>
         <div ref={innerRef} style={innerStyle}>
-          <h1 style={{ color: c.accent, fontSize: `${Math.max(42, width * 0.06)}px`, fontWeight: "bold", margin: `0 0 ${padding}px 0`, textAlign: "left", whiteSpace: "pre-wrap", wordWrap: "break-word" }}>
-            {poem.title}
-          </h1>
+          {!isBottomTitle && titleNode}
           <div style={{ position: "relative" }}>
             <div style={{ position: "absolute", left: "-20px", top: "-10px", bottom: "-10px", width: "5px", backgroundColor: c.accent }} />
             <div style={{ fontSize: `${Math.max(28, width * 0.035)}px`, fontStyle: "italic", lineHeight: 2.0, whiteSpace: "pre-wrap", paddingLeft: "30px" }}>
               {poem.fullText}
             </div>
           </div>
+          {isBottomTitle && titleNode}
           {showAuthor && (
-            <div style={{ marginTop: `${padding}px`, fontSize: `${Math.max(20, width * 0.028)}px`, fontFamily: "'Inter', sans-serif", opacity: 0.6 }}>
+            <div style={{ marginTop: isBottomTitle && showTitle ? `${padding * 0.35}px` : `${padding}px`, fontSize: `${Math.max(20, width * 0.028)}px`, fontFamily: "'Inter', sans-serif", opacity: 0.6 }}>
               — {displayAuthorName}
             </div>
           )}
@@ -140,21 +175,55 @@ export function ExportNode({ poem, author, template, colors, width, height, show
     )
   }
 
-  if (template === "minimal" || template === "dark") {
+  if (template === "minimal") {
+    const titleNode = showTitle ? (
+      <h1 style={{ color: c.text, fontSize: `${Math.max(44, width * 0.058)}px`, fontWeight: 500, letterSpacing: "-0.02em", margin: isBottomTitle ? `${padding * 0.8}px 0 0 0` : `0 0 ${padding * 0.65}px 0`, textAlign: "center", whiteSpace: "pre-wrap", wordWrap: "break-word", width: "100%" }}>
+        {poem.title}
+      </h1>
+    ) : null
+
     return (
       <div style={outerStyle}>
+        <div ref={innerRef} style={{ ...innerStyle, alignItems: "center", textAlign: "center" }}>
+          {!isBottomTitle && titleNode}
+          <div style={{ width: `${width * 0.08}px`, height: "2px", backgroundColor: c.accent, opacity: 0.45, marginBottom: `${padding * 0.65}px`, display: (!isBottomTitle && showTitle) ? "block" : "none" }} />
+          <div style={{ fontSize: `${Math.max(28, width * 0.036)}px`, fontStyle: "normal", lineHeight: 1.95, whiteSpace: "pre-wrap", maxWidth: "86%" }}>
+            {poem.fullText}
+          </div>
+          <div style={{ width: `${width * 0.08}px`, height: "2px", backgroundColor: c.accent, opacity: 0.45, marginTop: `${padding * 0.65}px`, display: (isBottomTitle && showTitle) ? "block" : "none" }} />
+          {isBottomTitle && titleNode}
+          {showAuthor && (
+            <div style={{ marginTop: `${padding * 0.6}px`, fontSize: `${Math.max(19, width * 0.025)}px`, fontFamily: "'Inter', sans-serif", letterSpacing: "0.08em", textTransform: "uppercase", opacity: 0.55 }}>
+              — {displayAuthorName}
+            </div>
+          )}
+        </div>
+        {renderWatermark()}
+      </div>
+    )
+  }
+
+  if (template === "dark") {
+    const titleNode = showTitle ? (
+      <h1 style={{ color: c.text, fontSize: `${Math.max(48, width * 0.065)}px`, fontWeight: "bold", margin: isBottomTitle ? `${padding * 0.8}px 0 0 0` : `0 0 ${padding * 0.85}px 0`, textAlign: "left", whiteSpace: "pre-wrap", wordWrap: "break-word" }}>
+        {poem.title}
+      </h1>
+    ) : null
+
+    return (
+      <div style={{ ...outerStyle, backgroundImage: `radial-gradient(circle at 25% 20%, ${c.accent}24, transparent 60%)` }}>
         <div ref={innerRef} style={innerStyle}>
-          <h1 style={{ color: c.text, fontSize: `${Math.max(48, width * 0.065)}px`, fontWeight: "bold", margin: `0 0 ${padding}px 0`, textAlign: "left", whiteSpace: "pre-wrap", wordWrap: "break-word" }}>
-            {poem.title}
-          </h1>
+          <div style={{ width: `${width * 0.14}px`, height: "3px", backgroundColor: c.accent, marginBottom: `${padding * 0.5}px` }} />
+          {!isBottomTitle && titleNode}
           <div style={{ position: "relative" }}>
             <div style={{ position: "absolute", left: "-20px", top: "-10px", bottom: "-10px", width: "4px", backgroundColor: c.accent }} />
-            <div style={{ fontSize: `${Math.max(28, width * 0.038)}px`, fontStyle: "italic", lineHeight: 1.8, whiteSpace: "pre-wrap", paddingLeft: "10px" }}>
+            <div style={{ fontSize: `${Math.max(28, width * 0.038)}px`, fontStyle: "italic", lineHeight: 1.85, whiteSpace: "pre-wrap", paddingLeft: "14px" }}>
               {poem.fullText}
             </div>
           </div>
+          {isBottomTitle && titleNode}
           {showAuthor && (
-            <div style={{ marginTop: `${padding}px`, fontSize: `${Math.max(20, width * 0.028)}px`, fontFamily: "'Inter', sans-serif", opacity: 0.6 }}>
+            <div style={{ marginTop: isBottomTitle && showTitle ? `${padding * 0.35}px` : `${padding}px`, fontSize: `${Math.max(20, width * 0.028)}px`, fontFamily: "'Inter', sans-serif", color: c.accent }}>
               — {displayAuthorName}
             </div>
           )}
@@ -165,18 +234,23 @@ export function ExportNode({ poem, author, template, colors, width, height, show
   }
 
   if (template === "love") {
+    const titleNode = showTitle ? (
+      <h1 style={{ color: c.accent, fontSize: `${Math.max(56, width * 0.08)}px`, fontWeight: "bold", textTransform: "uppercase", margin: isBottomTitle ? `${padding * 0.8}px 0 0 0` : `0 0 ${padding * 0.8}px 0`, textAlign: "left", whiteSpace: "pre-wrap", wordWrap: "break-word" }}>
+        {poem.title}
+      </h1>
+    ) : null
+
     return (
       <div style={outerStyle}>
         <div ref={innerRef} style={{ ...innerStyle, justifyContent: "center" }}>
           <div style={{ position: "absolute", right: `${padding}px`, top: `${padding}px`, opacity: 0.15, fontSize: `${width * 0.18}px`, color: c.accent }}>❧</div>
-          <h1 style={{ color: c.accent, fontSize: `${Math.max(56, width * 0.08)}px`, fontWeight: "bold", textTransform: "uppercase", margin: `0 0 ${padding * 0.8}px 0`, textAlign: "left", whiteSpace: "pre-wrap", wordWrap: "break-word" }}>
-            {poem.title}
-          </h1>
+          {!isBottomTitle && titleNode}
           <div style={{ fontSize: `${Math.max(28, width * 0.038)}px`, fontStyle: "italic", lineHeight: 1.8, whiteSpace: "pre-wrap" }}>
             {poem.fullText}
           </div>
+          {isBottomTitle && titleNode}
           {showAuthor && (
-            <div style={{ marginTop: `${padding}px`, fontSize: `${Math.max(20, width * 0.028)}px`, fontFamily: "'Inter', sans-serif", opacity: 0.6 }}>
+            <div style={{ marginTop: isBottomTitle && showTitle ? `${padding * 0.35}px` : `${padding}px`, fontSize: `${Math.max(20, width * 0.028)}px`, fontFamily: "'Inter', sans-serif", opacity: 0.6 }}>
               — {displayAuthorName}
             </div>
           )}
@@ -187,23 +261,30 @@ export function ExportNode({ poem, author, template, colors, width, height, show
   }
 
   // story
+  const storyTitleNode = showTitle ? (
+    <h1 style={{ color: c.text, fontSize: `${Math.max(44, width * 0.06)}px`, fontStyle: "italic", margin: isBottomTitle ? `${padding * 0.8}px 0 0 0` : `0 0 ${padding * 0.8}px 0`, whiteSpace: "pre-wrap", wordWrap: "break-word", width: "100%" }}>
+      {poem.title}
+    </h1>
+  ) : null
+
   return (
     <div style={outerStyle}>
       <div ref={innerRef} style={{ ...innerStyle, justifyContent: "center", alignItems: "center", textAlign: "center" }}>
-        <h1 style={{ color: c.text, fontSize: `${Math.max(44, width * 0.06)}px`, fontStyle: "italic", margin: `0 0 ${padding * 0.8}px 0`, whiteSpace: "pre-wrap", wordWrap: "break-word", width: "100%" }}>
-          {poem.title}
-        </h1>
+        {!isBottomTitle && storyTitleNode}
         <div style={{ fontSize: `${Math.max(28, width * 0.04)}px`, fontStyle: "italic", lineHeight: 1.6, whiteSpace: "pre-wrap", width: "100%" }}>
           {poem.fullText}
         </div>
+        {isBottomTitle && storyTitleNode}
         {showAuthor && (
-          <div style={{ marginTop: `${padding}px`, fontSize: `${Math.max(20, width * 0.028)}px`, fontFamily: "'Inter', sans-serif", opacity: 0.6 }}>
+          <div style={{ marginTop: isBottomTitle && showTitle ? `${padding * 0.4}px` : `${padding}px`, fontSize: `${Math.max(20, width * 0.028)}px`, fontFamily: "'Inter', sans-serif", opacity: 0.6 }}>
             — {displayAuthorName}
           </div>
         )}
-        <div style={{ position: "absolute", bottom: `${padding}px`, fontSize: `${Math.max(16, width * 0.02)}px`, opacity: 0.4, fontFamily: "'Inter', sans-serif" }}>
-          verse.app
-        </div>
+        {activeDecor && (
+          <div style={{ position: "absolute", bottom: `${padding}px`, fontSize: `${Math.max(16, width * 0.02)}px`, opacity: 0.4, fontFamily: "'Inter', sans-serif" }}>
+            {activeDecor}
+          </div>
+        )}
       </div>
       {renderWatermark()}
     </div>

@@ -108,6 +108,20 @@ export default function Nav() {
   const closeDrawer = () => setDrawerOpen(false)
 
   useEffect(() => {
+    if (!drawerOpen) return
+    const prevOverflow = document.body.style.overflow
+    document.body.style.overflow = "hidden"
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") setDrawerOpen(false)
+    }
+    document.addEventListener("keydown", handleKeyDown)
+    return () => {
+      document.body.style.overflow = prevOverflow
+      document.removeEventListener("keydown", handleKeyDown)
+    }
+  }, [drawerOpen])
+
+  useEffect(() => {
     if (session?.user) {
       getNotifications().then(res => {
         if (res.success) {
@@ -246,7 +260,8 @@ export default function Nav() {
                     <div id="user-menu" role="menu" style={{
                       position: "absolute", top: "100%", right: "0", marginTop: "8px",
                       backgroundColor: "var(--bg-card)", border: "1px solid var(--border-secondary)",
-                      borderRadius: "8px", width: "300px", maxHeight: "500px", overflowY: "auto",
+                      borderRadius: "8px", width: "300px", maxHeight: "min(500px, calc(100dvh - 80px))", overflowY: "auto",
+                      overscrollBehavior: "contain",
                       boxShadow: "0 10px 30px rgba(0,0,0,0.15)", zIndex: 100,
                       display: "flex", flexDirection: "column"
                     }}>
@@ -329,7 +344,14 @@ export default function Nav() {
       </nav>
 
       <div className={`${styles.drawerOverlay} ${drawerOpen ? styles.open : ""}`} onClick={closeDrawer} style={{ display: drawerOpen ? 'block' : 'none' }}></div>
-      <div className={`${styles.mobileDrawer} ${drawerOpen ? styles.open : ""}`} id="mobile-menu" style={{ display: drawerOpen ? 'flex' : 'none' }}>
+      <div
+        className={`${styles.mobileDrawer} ${drawerOpen ? styles.open : ""}`}
+        id="mobile-menu"
+        role={drawerOpen ? "dialog" : undefined}
+        aria-modal={drawerOpen ? "true" : undefined}
+        aria-label="Navigation menu"
+        style={{ display: drawerOpen ? 'flex' : 'none' }}
+      >
         <form action="/search" style={{ marginBottom: "16px", position: "relative" }}>
           <i className="ti ti-search" style={{ position: "absolute", left: "12px", top: "50%", transform: "translateY(-50%)", color: "var(--text-tertiary)" }}></i>
           <input 

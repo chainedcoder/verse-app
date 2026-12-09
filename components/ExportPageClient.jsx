@@ -8,31 +8,37 @@ import { toJpeg, toSvg } from "html-to-image"
 import { jsPDF } from "jspdf"
 import { downloadDataUrl } from "@/lib/downloadFile"
 import { ExportNode, SIZE_PRESETS } from "./ExportEngine"
-import { CREATIVE_LAYOUTS, getExportPalettes } from "@/lib/exportLayouts"
-import { CreativeLayoutPreview } from "./CreativeLayout"
-import styles from "./ExportPalette.module.css"
+import { EXPORT_FONT_EMBED_CSS, getExportPalettes, getLayoutMeta } from "@/lib/exportLayouts"
+import ExportTemplateList from "./ExportTemplateList"
+import ExportCustomizePanel from "./ExportCustomizePanel"
 
-export default function ExportPageClient({ poem, author }) {
+export default function ExportPageClient({ poem, author, canEditAnonShare = false, canEditPoem = false }) {
   const router = useRouter()
   const searchParams = useSearchParams()
-  
+
   const initialTemplate = searchParams.get("template") || "siteview"
+  const initialMeta = getLayoutMeta(initialTemplate)
+
   const [selectedTemplate, setSelectedTemplate] = useState(initialTemplate)
   const [colorIndex, setColorIndex] = useState(0)
-  
+
   const [selectedSizeId, setSelectedSizeId] = useState(initialTemplate === "story" ? "story" : "portrait")
   const defaultSize = SIZE_PRESETS.find(s => s.id === (initialTemplate === "story" ? "story" : "portrait"))
   const [customWidth, setCustomWidth] = useState(defaultSize.w.toString())
 
   const [isExporting, setIsExporting] = useState(false)
   const [previewImage, setPreviewImage] = useState(null)
-  
+
   const [customAuthor, setCustomAuthor] = useState(poem?.customAuthorName || author?.name || "Anonymous")
   const [showAuthor, setShowAuthor] = useState(true)
-  
+  const [showTitle, setShowTitle] = useState(true)
+  const [titlePosition, setTitlePosition] = useState(initialMeta.defaultTitlePosition || "top")
+  const [showDecorText, setShowDecorText] = useState(true)
+  const [customDecorTexts, setCustomDecorTexts] = useState({})
+
   const exportContainerRef = useRef(null)
   const [, setTick] = useState(0)
-  
+
   useEffect(() => {
     const handleThemeChange = () => setTick(t => t + 1)
     window.addEventListener("themechange", handleThemeChange)
@@ -43,26 +49,22 @@ export default function ExportPageClient({ poem, author }) {
     }
   }, [])
 
-  const previewLines = poem.fullText.split("\n").slice(0, 4)
-  const storyLines = poem.fullText.split("\n").slice(0, 2)
-  const loveLines = poem.fullText.split("\n").slice(1, 3)
-
   const templateColors = getExportPalettes(getAccent())
+  const currentPalettes = templateColors[selectedTemplate] || templateColors.siteview
+  const currentColors = currentPalettes[colorIndex] || currentPalettes[0]
+  const activeMeta = getLayoutMeta(selectedTemplate)
+  const hasDecorText = Boolean(activeMeta.defaultDecorText)
+  const currentDecorText = customDecorTexts[selectedTemplate] !== undefined
+    ? customDecorTexts[selectedTemplate]
+    : (activeMeta.defaultDecorText || "")
 
-  const currentColors = templateColors[selectedTemplate][colorIndex] || templateColors[selectedTemplate][0]
-  
-  // If custom size is empty or invalid, fallback to something reasonable
   const numericWidth = parseInt(customWidth, 10) || 1080
-  const sizePreset = SIZE_PRESETS.find(s => s.id === selectedSizeId)
-  
-  // Keep height dynamic or enforce a proportion if needed?
-  // Let's keep height dynamic by passing null, except for 'story' maybe we want a fixed minHeight.
-  // Actually, 'story' has fixed aspect ratio 9:16. So we can calculate height based on width.
-  let numericHeight = null;
+
+  let numericHeight = null
   if (selectedTemplate === "story" || selectedSizeId === "story" || selectedSizeId === "mobile") {
     numericHeight = Math.round(numericWidth * (16 / 9))
   } else if (selectedSizeId === "square") {
-    numericHeight = numericWidth;
+    numericHeight = numericWidth
   } else if (selectedSizeId === "portrait") {
     numericHeight = Math.round(numericWidth * (5 / 4))
   } else if (selectedSizeId === "tablet") {
@@ -73,6 +75,8 @@ export default function ExportPageClient({ poem, author }) {
     if (tmpl === selectedTemplate) return
     setSelectedTemplate(tmpl)
     setColorIndex(0)
+    const nextMeta = getLayoutMeta(tmpl)
+    setTitlePosition(nextMeta.defaultTitlePosition || "top")
     if (tmpl === "story") {
       setSelectedSizeId("story")
       setCustomWidth(SIZE_PRESETS.find(s => s.id === "story").w.toString())
@@ -87,17 +91,29 @@ export default function ExportPageClient({ poem, author }) {
     }
   }
 
-  const getExportNode = () => {
-    return exportContainerRef.current
+  const handleDecorTextChange = (val) => {
+    setCustomDecorTexts(prev => ({ ...prev, [selectedTemplate]: val }))
   }
+
+  const handleDecorTextReset = () => {
+    setCustomDecorTexts(prev => {
+      const next = { ...prev }
+      delete next[selectedTemplate]
+      return next
+    })
+  }
+
+  const getExportNode = () => exportContainerRef.current
 
   const handlePreview = async () => {
     const node = getExportNode()
     if (!node) return
     try {
-      const dataUrl = await toJpeg(node, { quality: 0.95, backgroundColor: currentColors.bg, fontEmbedCSS: `
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Inter:wght@300;400;500;600&display=swap');
-` })
+      const dataUrl = await toJpeg(node, {
+        quality: 0.95,
+        backgroundColor: currentColors.bg,
+        fontEmbedCSS: EXPORT_FONT_EMBED_CSS,
+      })
       setPreviewImage(dataUrl)
     } catch (err) {
       console.error("Failed to generate preview", err)
@@ -107,25 +123,30 @@ export default function ExportPageClient({ poem, author }) {
   const handleDownloadFormat = async (format) => {
     const node = getExportNode()
     if (!node) return
-    
+
     setIsExporting(true)
     try {
       const fileName = `verse-${poem.id}-${selectedTemplate}`
-      
+
       if (format === "jpeg") {
-        const dataUrl = await toJpeg(node, { quality: 1, backgroundColor: currentColors.bg, fontEmbedCSS: `
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Inter:wght@300;400;500;600&display=swap');
-` })
+        const dataUrl = await toJpeg(node, {
+          quality: 1,
+          backgroundColor: currentColors.bg,
+          fontEmbedCSS: EXPORT_FONT_EMBED_CSS,
+        })
         downloadDataUrl(dataUrl, `${fileName}.jpg`)
       } else if (format === "svg") {
-        const dataUrl = await toSvg(node, { backgroundColor: currentColors.bg, fontEmbedCSS: `
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Inter:wght@300;400;500;600&display=swap');
-` })
+        const dataUrl = await toSvg(node, {
+          backgroundColor: currentColors.bg,
+          fontEmbedCSS: EXPORT_FONT_EMBED_CSS,
+        })
         downloadDataUrl(dataUrl, `${fileName}.svg`)
       } else if (format === "pdf") {
-        const dataUrl = await toJpeg(node, { quality: 1, backgroundColor: currentColors.bg, fontEmbedCSS: `
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Inter:wght@300;400;500;600&display=swap');
-` })
+        const dataUrl = await toJpeg(node, {
+          quality: 1,
+          backgroundColor: currentColors.bg,
+          fontEmbedCSS: EXPORT_FONT_EMBED_CSS,
+        })
         const pdf = new jsPDF({
           orientation: numericWidth > (numericHeight || numericWidth) ? "landscape" : "portrait",
           unit: "px",
@@ -144,185 +165,74 @@ export default function ExportPageClient({ poem, author }) {
   return (
     <div className="page-container" style={{ padding: "32px 24px" }}>
       <div className="export-header">
-        <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "20px" }}>
-          <button className="poem-viewer-back" onClick={() => router.back()}>
-            <i className="ti ti-arrow-left" style={{ fontSize: "18px" }} aria-hidden="true"></i>
-            <span>Back to poem</span>
-          </button>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: "12px", marginBottom: "20px" }}>
+          {canEditAnonShare ? (
+            <Link href={`/quick-share?id=${poem.id}`} className="poem-viewer-back">
+              <i className="ti ti-arrow-left" style={{ fontSize: "18px" }} aria-hidden="true"></i>
+              <span>Back to edit piece</span>
+            </Link>
+          ) : (
+            <button className="poem-viewer-back" onClick={() => router.back()}>
+              <i className="ti ti-arrow-left" style={{ fontSize: "18px" }} aria-hidden="true"></i>
+              <span>Back to poem</span>
+            </button>
+          )}
+
+          {canEditPoem && (
+            <Link href={`/edit/${poem.id}`} className="btn btn-ghost btn-sm">
+              <i className="ti ti-edit" style={{ fontSize: "14px" }} aria-hidden="true"></i>
+              <span>Edit poem</span>
+            </Link>
+          )}
         </div>
         <h2 style={{ fontSize: "18px", fontWeight: "500", margin: "0 0 4px", fontFamily: "'Inter',sans-serif" }}>
           Choose a layout for "{poem.title}"
         </h2>
         <p style={{ fontSize: "13px", color: "var(--text-secondary)", margin: "0" }}>
-          Pick a style and export format to download
+          Pick a style, customize title &amp; text, and export your artwork
         </p>
       </div>
 
-      <div className="template-carousel" style={{ 
-        display: "flex", 
-        overflowX: "auto", 
-        gap: "16px", 
-        paddingBottom: "16px", 
-        scrollSnapType: "x mandatory", 
-        scrollbarWidth: "none",
-        WebkitOverflowScrolling: "touch"
-      }}>
-        
-        {[
-          { id: "siteview", title: "Site view", desc: "As seen on Verse", content: (c) => (
-            <div className="template-preview template-preview-siteview" style={{ background: c.bg, color: c.text }}>
-              <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "14px", fontWeight: "bold", marginBottom: "4px" }}>{poem.title}</div>
-              <div className="siteview-border-line" style={{ fontFamily: "'Playfair Display',serif", fontSize: "12px", lineHeight: 1.6, fontStyle: "italic", paddingLeft: "8px", borderLeft: `3px solid ${c.accent}` }}>
-                {previewLines.map((l, i) => <div key={i}>{l || <br/>}</div>)}
-              </div>
-              <div style={{ marginTop: "12px", fontSize: "9px", opacity: showAuthor ? 0.6 : 0, transition: "opacity 0.2s" }}>— {customAuthor}</div>
-            </div>
-          )},
-          { id: "minimal", title: "Minimal", desc: "Clean borders", content: (c) => (
-            <div className="template-preview template-preview-minimal" style={{ background: c.bg, color: c.text }}>
-              <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "14px", fontWeight: "bold", marginBottom: "4px" }}>{poem.title}</div>
-              <div className="minimal-border-line" style={{ fontFamily: "'Playfair Display',serif", fontSize: "12px", lineHeight: 1.6, fontStyle: "italic", paddingLeft: "8px", borderLeft: `2px solid ${c.accent}` }}>
-                {previewLines.map((l, i) => <div key={i}>{l || <br/>}</div>)}
-              </div>
-              <div style={{ marginTop: "12px", fontSize: "9px", opacity: showAuthor ? 0.6 : 0, transition: "opacity 0.2s" }}>— {customAuthor}</div>
-            </div>
-          )},
-          { id: "dark", title: "Dark cinematic", desc: "Deep and moody", content: (c) => (
-            <div className="template-preview template-preview-dark" style={{ background: c.bg, color: c.text }}>
-              <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "14px", fontWeight: "bold", marginBottom: "4px" }}>{poem.title}</div>
-              <div className="dark-border-line" style={{ fontFamily: "'Playfair Display',serif", fontSize: "12px", lineHeight: 1.6, fontStyle: "italic", paddingLeft: "8px", borderLeft: `2px solid ${c.accent}` }}>
-                {previewLines.map((l, i) => <div key={i}>{l || <br/>}</div>)}
-              </div>
-              <div style={{ marginTop: "12px", fontSize: "9px", opacity: showAuthor ? 0.6 : 0, transition: "opacity 0.2s" }}>— {customAuthor}</div>
-            </div>
-          )},
-          { id: "love", title: "Love letter", desc: "Elegant romance", content: (c) => (
-            <div className="template-preview template-preview-love" style={{ background: c.bg, color: c.text }}>
-              <div className="love-leaf" style={{ position: "absolute", right: "14px", top: "14px", opacity: 0.15, fontSize: "40px", color: c.accent }}>❧</div>
-              <div className="love-title" style={{ fontFamily: "'Playfair Display',serif", fontSize: "16px", fontWeight: 700, color: c.accent, lineHeight: 1.1, marginBottom: "10px", textTransform: "uppercase" }}>{poem.title}</div>
-              <div style={{ fontSize: "9px", opacity: 0.7, lineHeight: 1.7, fontStyle: "italic" }}>
-                {loveLines.map((l, i) => <div key={i}>{l || <br/>}</div>)}
-              </div>
-            </div>
-          )},
-          { id: "story", title: "Story format", desc: "Instagram 9:16", content: (c) => (
-            <div className="template-preview template-preview-story" style={{ background: c.bg, color: c.text }}>
-              <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "14px", fontWeight: "bold", marginBottom: "6px", textAlign: "center" }}>{poem.title}</div>
-              <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "12px", lineHeight: 1.8, fontStyle: "italic", textAlign: "center" }}>
-                {storyLines.map((l, i) => <div key={i}>{l || <br/>}</div>)}
-              </div>
-              <div style={{ fontSize: "9px", opacity: showAuthor ? 0.6 : 0, transition: "opacity 0.2s", textAlign: "center", marginTop: "12px" }}>— {customAuthor}</div>
-            </div>
-          )},
-          ...CREATIVE_LAYOUTS.map(layout => ({
-            ...layout,
-            content: colors => (
-              <CreativeLayoutPreview
-                template={layout.id}
-                colors={colors}
-                poem={poem}
-                showAuthor={showAuthor}
-                displayAuthor={customAuthor}
-              />
-            ),
-          })),
-        ].map(tmpl => {
-          const isSelected = selectedTemplate === tmpl.id
-          const previewColors = isSelected ? currentColors : templateColors[tmpl.id][0]
-          
-          return (
-            <div key={tmpl.id} className={`template-card ${isSelected ? "selected" : ""}`} onClick={() => handleTemplateSelect(tmpl.id)} tabIndex={0} role="button" aria-pressed={isSelected} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); handleTemplateSelect(tmpl.id); } }} style={{ flex: "0 0 280px", scrollSnapAlign: "start" }}>
-              {tmpl.content(previewColors)}
-              <div className="template-info">
-                <div>
-                  <div className="template-info-name">{tmpl.title}</div>
-                  <div className="template-info-desc">{tmpl.desc}</div>
-                </div>
-                {isSelected ? (
-                  <div className="card-palette" style={{ display: "flex", gap: "6px", flexWrap: "wrap", maxWidth: "72px" }}>
-                    {templateColors[tmpl.id].map((c, idx) => (
-                      <button type="button"
-                        key={idx}
-                        className={styles.swatch}
-                            aria-label={`${tmpl.title}: ${c.label || `Palette ${idx + 1}`}`}
-                            aria-pressed={idx === colorIndex}
-                            onKeyDown={e => e.stopPropagation()}
-                        onClick={(e) => { e.stopPropagation(); setColorIndex(idx) }}
-                        style={{ background: c.bg, border: `1px solid ${idx === colorIndex ? "var(--accent)" : c.text}`, opacity: idx === colorIndex ? "1" : "0.6", width: "18px", height: "18px", borderRadius: "50%", cursor: "pointer", boxShadow: idx === colorIndex ? "0 0 0 2px var(--bg-card)" : "none" }}
-                      />
-                    ))}
-                  </div>
-                ) : (
-                  <i className="ti ti-download" style={{ fontSize: "14px", color: "var(--text-tertiary)" }} aria-hidden="true"></i>
-                )}
-              </div>
-            </div>
-          )
-        })}
+      <ExportTemplateList
+        poem={poem}
+        templateColors={templateColors}
+        selectedTemplate={selectedTemplate}
+        colorIndex={colorIndex}
+        onSelectTemplate={handleTemplateSelect}
+        onSelectColor={setColorIndex}
+        showAuthor={showAuthor}
+        displayAuthor={customAuthor}
+        showTitle={showTitle}
+        titlePosition={titlePosition}
+        showDecorText={showDecorText}
+        customDecorTexts={customDecorTexts}
+        cardWidth={280}
+      />
 
-      </div>
-
-      <div style={{ marginTop: "24px", padding: "16px", background: "var(--bg-card)", borderRadius: "12px", border: "1px solid var(--border-color)", display: "flex", flexDirection: "column", gap: "16px" }}>
-        
-        <div>
-          <h3 style={{ fontSize: "14px", marginBottom: "12px", fontFamily: "'Inter', sans-serif" }}>Attribution</h3>
-          <div style={{ display: "flex", gap: "16px", alignItems: "center", flexWrap: "wrap" }}>
-            <label style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer", fontSize: "13px" }}>
-              <input 
-                type="checkbox" 
-                checked={showAuthor} 
-                onChange={(e) => setShowAuthor(e.target.checked)} 
-              />
-              Show Author
-            </label>
-            
-            {showAuthor && (
-              <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-                <input 
-                  type="text" 
-                  value={customAuthor} 
-                  onChange={(e) => setCustomAuthor(e.target.value)}
-                  className="input-field"
-                  style={{ width: "200px", padding: "6px 8px", fontSize: "13px", minHeight: "32px" }}
-                  placeholder="Author name"
-                />
-              </div>
-            )}
-          </div>
-        </div>
-
-        <hr style={{ border: "none", borderTop: "1px solid var(--border-secondary)", margin: "0" }} />
-
-        <div>
-          <h3 style={{ fontSize: "14px", marginBottom: "12px", fontFamily: "'Inter', sans-serif" }}>Dimensions / Viewport (px)</h3>
-        <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "12px" }}>
-          {SIZE_PRESETS.map(preset => (
-            <button 
-              key={preset.id}
-              onClick={() => handleSizePresetSelect(preset.id)}
-              className={`btn ${selectedSizeId === preset.id ? "btn-primary" : "btn-ghost"}`}
-              style={{ fontSize: "13px", padding: "6px 12px", minHeight: "32px" }}
-            >
-              {preset.name}
-            </button>
-          ))}
-        </div>
-        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-          <label style={{ fontSize: "13px", color: "var(--text-secondary)" }}>Width:</label>
-          <input 
-            type="number" 
-            value={customWidth} 
-            onChange={(e) => {
-              setCustomWidth(e.target.value)
-              setSelectedSizeId("custom")
-            }}
-            className="input-field"
-            style={{ width: "100px", padding: "6px 8px", fontSize: "13px", minHeight: "32px" }}
-          />
-          <span style={{ fontSize: "13px", color: "var(--text-tertiary)" }}>px</span>
-        </div>
-        </div>
-      </div>
+      <ExportCustomizePanel
+        showTitle={showTitle}
+        onToggleTitle={setShowTitle}
+        titlePosition={titlePosition}
+        onChangeTitlePosition={setTitlePosition}
+        hasDecorText={hasDecorText}
+        showDecorText={showDecorText}
+        onToggleDecorText={setShowDecorText}
+        decorText={currentDecorText}
+        defaultDecorText={activeMeta.defaultDecorText || ""}
+        onChangeDecorText={handleDecorTextChange}
+        onResetDecorText={handleDecorTextReset}
+        showAuthor={showAuthor}
+        onToggleAuthor={setShowAuthor}
+        customAuthor={customAuthor}
+        onChangeCustomAuthor={setCustomAuthor}
+        selectedSizeId={selectedSizeId}
+        onSelectSizePreset={handleSizePresetSelect}
+        customWidth={customWidth}
+        onChangeCustomWidth={(val) => {
+          setCustomWidth(val)
+          setSelectedSizeId("custom")
+        }}
+      />
 
       <div className="export-actions" style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: "10px", marginTop: "24px" }}>
         <button className="btn btn-ghost" onClick={handlePreview} style={{ display: "flex", alignItems: "center", gap: "6px" }}>
@@ -342,42 +252,47 @@ export default function ExportPageClient({ poem, author }) {
       {/* Hidden container for rendering exact DOM to image */}
       <div style={{ position: "fixed", top: "-10000px", left: "-10000px", zIndex: -1 }}>
         <div ref={exportContainerRef}>
-          <ExportNode 
-            poem={poem} 
-            author={author} 
-            template={selectedTemplate} 
-            colors={currentColors} 
+          <ExportNode
+            poem={poem}
+            author={author}
+            template={selectedTemplate}
+            colors={currentColors}
             width={numericWidth}
             height={numericHeight}
             showAuthor={showAuthor}
             displayAuthor={customAuthor}
+            showTitle={showTitle}
+            titlePosition={titlePosition}
+            showDecorText={showDecorText}
+            decorText={currentDecorText}
           />
         </div>
       </div>
 
       {previewImage && (
-        <div 
-          className="preview-modal" 
-          onClick={() => setPreviewImage(null)} 
-          style={{ 
-            position: "fixed", top: 0, left: 0, right: 0, bottom: 0, 
-            backgroundColor: "rgba(0,0,0,0.85)", display: "flex", 
-            justifyContent: "center", alignItems: "center", 
-            zIndex: 10001, padding: "40px", cursor: "zoom-out" 
+        <div
+          className="preview-modal"
+          onClick={() => setPreviewImage(null)}
+          style={{
+            position: "fixed", top: 0, left: 0, right: 0, bottom: 0,
+            backgroundColor: "rgba(0,0,0,0.85)", display: "flex",
+            justifyContent: "center", alignItems: "center",
+            zIndex: 10001, padding: "40px", cursor: "zoom-out"
           }}
         >
           <div style={{ position: "relative", maxHeight: "100%", maxWidth: "100%", display: "flex", justifyContent: "center", alignItems: "center" }}>
-            <img 
-              src={previewImage} 
-              alt="Poem preview" 
-              style={{ maxHeight: "90vh", maxWidth: "90vw", objectFit: "contain", borderRadius: "8px", boxShadow: "0 10px 30px rgba(0,0,0,0.5)", cursor: "default" }} 
-              onClick={(e) => e.stopPropagation()} 
+            <img
+              src={previewImage}
+              alt="Poem preview"
+              style={{ maxHeight: "90vh", maxWidth: "90vw", objectFit: "contain", borderRadius: "8px", boxShadow: "0 10px 30px rgba(0,0,0,0.5)", cursor: "default" }}
+              onClick={(e) => e.stopPropagation()}
             />
-            <button 
-              onClick={() => setPreviewImage(null)} 
-              style={{ 
-                position: "absolute", top: "-40px", right: "-40px", 
-                background: "none", border: "none", color: "white", 
+            <button
+              onClick={() => setPreviewImage(null)}
+              aria-label="Close preview"
+              style={{
+                position: "absolute", top: "-40px", right: "-40px",
+                background: "none", border: "none", color: "white",
                 fontSize: "32px", cursor: "pointer", opacity: 0.8
               }}
               onMouseEnter={(e) => e.currentTarget.style.opacity = "1"}
