@@ -6,14 +6,14 @@ import { toJpeg, toSvg } from "html-to-image"
 import { jsPDF } from "jspdf"
 import { downloadDataUrl } from "@/lib/downloadFile"
 import { ExportNode, SIZE_PRESETS } from "./ExportEngine"
-import { CREATIVE_LAYOUTS, getExportPalettes } from "@/lib/exportLayouts"
-import { CreativeLayoutPreview } from "./CreativeLayout"
-import styles from "./ExportPalette.module.css"
+import { EXPORT_FONT_EMBED_CSS, getExportPalettes, getLayoutMeta } from "@/lib/exportLayouts"
+import ExportTemplateList from "./ExportTemplateList"
+import ExportCustomizePanel from "./ExportCustomizePanel"
 
 export default function ExportModal({ poem, author, onClose }) {
   const [selectedTemplate, setSelectedTemplate] = useState("siteview")
   const [colorIndex, setColorIndex] = useState(0)
-  
+
   const [selectedSizeId, setSelectedSizeId] = useState("portrait")
   const defaultSize = SIZE_PRESETS.find(s => s.id === "portrait")
   const [customWidth, setCustomWidth] = useState(defaultSize.w.toString())
@@ -21,7 +21,14 @@ export default function ExportModal({ poem, author, onClose }) {
   const [isExporting, setIsExporting] = useState(false)
   const [previewImage, setPreviewImage] = useState(null)
   const [, setTick] = useState(0)
-  
+
+  const [customAuthor, setCustomAuthor] = useState(poem?.customAuthorName || author?.name || "Anonymous")
+  const [showAuthor, setShowAuthor] = useState(true)
+  const [showTitle, setShowTitle] = useState(true)
+  const [titlePosition, setTitlePosition] = useState("top")
+  const [showDecorText, setShowDecorText] = useState(true)
+  const [customDecorTexts, setCustomDecorTexts] = useState({})
+
   const exportContainerRef = useRef(null)
 
   useEffect(() => {
@@ -45,21 +52,22 @@ export default function ExportModal({ poem, author, onClose }) {
     return () => { document.body.style.overflow = "" }
   }, [])
 
-  const previewLines = poem.fullText.split("\n").slice(0, 4)
-  const storyLines = poem.fullText.split("\n").slice(0, 2)
-  const loveLines = poem.fullText.split("\n").slice(1, 3)
-
   const templateColors = getExportPalettes(getAccent())
-
-  const currentColors = templateColors[selectedTemplate][colorIndex] || templateColors[selectedTemplate][0]
+  const currentPalettes = templateColors[selectedTemplate] || templateColors.siteview
+  const currentColors = currentPalettes[colorIndex] || currentPalettes[0]
+  const activeMeta = getLayoutMeta(selectedTemplate)
+  const hasDecorText = Boolean(activeMeta.defaultDecorText)
+  const currentDecorText = customDecorTexts[selectedTemplate] !== undefined
+    ? customDecorTexts[selectedTemplate]
+    : (activeMeta.defaultDecorText || "")
 
   const numericWidth = parseInt(customWidth, 10) || 1080
-  
-  let numericHeight = null;
+
+  let numericHeight = null
   if (selectedTemplate === "story" || selectedSizeId === "story" || selectedSizeId === "mobile") {
     numericHeight = Math.round(numericWidth * (16 / 9))
   } else if (selectedSizeId === "square") {
-    numericHeight = numericWidth;
+    numericHeight = numericWidth
   } else if (selectedSizeId === "portrait") {
     numericHeight = Math.round(numericWidth * (5 / 4))
   } else if (selectedSizeId === "tablet") {
@@ -70,12 +78,14 @@ export default function ExportModal({ poem, author, onClose }) {
     if (tmpl === selectedTemplate) return
     setSelectedTemplate(tmpl)
     setColorIndex(0)
+    const nextMeta = getLayoutMeta(tmpl)
+    setTitlePosition(nextMeta.defaultTitlePosition || "top")
     if (tmpl === "story") {
       setSelectedSizeId("story")
       setCustomWidth(SIZE_PRESETS.find(s => s.id === "story").w.toString())
     }
   }
-  
+
   const handleSizePresetSelect = (presetId) => {
     setSelectedSizeId(presetId)
     const preset = SIZE_PRESETS.find(s => s.id === presetId)
@@ -84,17 +94,29 @@ export default function ExportModal({ poem, author, onClose }) {
     }
   }
 
-  const getExportNode = () => {
-    return exportContainerRef.current
+  const handleDecorTextChange = (val) => {
+    setCustomDecorTexts(prev => ({ ...prev, [selectedTemplate]: val }))
   }
+
+  const handleDecorTextReset = () => {
+    setCustomDecorTexts(prev => {
+      const next = { ...prev }
+      delete next[selectedTemplate]
+      return next
+    })
+  }
+
+  const getExportNode = () => exportContainerRef.current
 
   const handlePreview = async () => {
     const node = getExportNode()
     if (!node) return
     try {
-      const dataUrl = await toJpeg(node, { quality: 0.95, backgroundColor: currentColors.bg, fontEmbedCSS: `
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Inter:wght@300;400;500;600&display=swap');
-` })
+      const dataUrl = await toJpeg(node, {
+        quality: 0.95,
+        backgroundColor: currentColors.bg,
+        fontEmbedCSS: EXPORT_FONT_EMBED_CSS,
+      })
       setPreviewImage(dataUrl)
     } catch (err) {
       console.error("Failed to generate preview", err)
@@ -104,25 +126,30 @@ export default function ExportModal({ poem, author, onClose }) {
   const handleDownloadFormat = async (format) => {
     const node = getExportNode()
     if (!node) return
-    
+
     setIsExporting(true)
     try {
       const fileName = `verse-${poem.id}-${selectedTemplate}`
-      
+
       if (format === "jpeg") {
-        const dataUrl = await toJpeg(node, { quality: 1, backgroundColor: currentColors.bg, fontEmbedCSS: `
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Inter:wght@300;400;500;600&display=swap');
-` })
+        const dataUrl = await toJpeg(node, {
+          quality: 1,
+          backgroundColor: currentColors.bg,
+          fontEmbedCSS: EXPORT_FONT_EMBED_CSS,
+        })
         downloadDataUrl(dataUrl, `${fileName}.jpg`)
       } else if (format === "svg") {
-        const dataUrl = await toSvg(node, { backgroundColor: currentColors.bg, fontEmbedCSS: `
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Inter:wght@300;400;500;600&display=swap');
-` })
+        const dataUrl = await toSvg(node, {
+          backgroundColor: currentColors.bg,
+          fontEmbedCSS: EXPORT_FONT_EMBED_CSS,
+        })
         downloadDataUrl(dataUrl, `${fileName}.svg`)
       } else if (format === "pdf") {
-        const dataUrl = await toJpeg(node, { quality: 1, backgroundColor: currentColors.bg, fontEmbedCSS: `
-@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,400;0,700;1,400;1,700&family=Inter:wght@300;400;500;600&display=swap');
-` })
+        const dataUrl = await toJpeg(node, {
+          quality: 1,
+          backgroundColor: currentColors.bg,
+          fontEmbedCSS: EXPORT_FONT_EMBED_CSS,
+        })
         const pdf = new jsPDF({
           orientation: numericWidth > (numericHeight || numericWidth) ? "landscape" : "portrait",
           unit: "px",
@@ -137,91 +164,6 @@ export default function ExportModal({ poem, author, onClose }) {
       setIsExporting(false)
     }
   }
-
-  const templates = [
-    {
-      id: "siteview",
-      title: "Site view",
-      desc: "As seen on Verse",
-      content: c => (
-        <div className="template-preview template-preview-siteview" style={{ background: c.bg, color: c.text }}>
-          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "14px", fontWeight: "bold", marginBottom: "4px" }}>{poem.title}</div>
-          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "12px", lineHeight: 1.6, fontStyle: "italic", paddingLeft: "8px", borderLeft: `3px solid ${c.accent}` }}>
-            {previewLines.map((l, i) => <div key={i}>{l || <br />}</div>)}
-          </div>
-          <div style={{ marginTop: "12px", fontSize: "9px", opacity: 0.6 }}>— {author.name}</div>
-        </div>
-      ),
-    },
-    {
-      id: "minimal",
-      title: "Minimal",
-      desc: "Clean borders",
-      content: c => (
-        <div className="template-preview template-preview-minimal" style={{ background: c.bg, color: c.text }}>
-          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "14px", fontWeight: "bold", marginBottom: "4px" }}>{poem.title}</div>
-          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "12px", lineHeight: 1.6, fontStyle: "italic", paddingLeft: "8px", borderLeft: `2px solid ${c.accent}` }}>
-            {previewLines.map((l, i) => <div key={i}>{l || <br />}</div>)}
-          </div>
-          <div style={{ marginTop: "12px", fontSize: "9px", opacity: 0.6 }}>— {author.name}</div>
-        </div>
-      ),
-    },
-    {
-      id: "dark",
-      title: "Dark cinematic",
-      desc: "Deep and moody",
-      content: c => (
-        <div className="template-preview template-preview-dark" style={{ background: c.bg, color: c.text }}>
-          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "14px", fontWeight: "bold", marginBottom: "4px" }}>{poem.title}</div>
-          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "12px", lineHeight: 1.6, fontStyle: "italic", paddingLeft: "8px", borderLeft: `2px solid ${c.accent}` }}>
-            {previewLines.map((l, i) => <div key={i}>{l || <br />}</div>)}
-          </div>
-          <div style={{ marginTop: "12px", fontSize: "9px", opacity: 0.6 }}>— {author.name}</div>
-        </div>
-      ),
-    },
-    {
-      id: "love",
-      title: "Love letter",
-      desc: "Elegant romance",
-      content: c => (
-        <div className="template-preview template-preview-love" style={{ background: c.bg, color: c.text }}>
-          <div style={{ position: "absolute", right: "14px", top: "14px", opacity: 0.15, fontSize: "40px", color: c.accent }}>❧</div>
-          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "16px", fontWeight: 700, color: c.accent, lineHeight: 1.1, marginBottom: "10px", textTransform: "uppercase" }}>{poem.title}</div>
-          <div style={{ fontSize: "9px", opacity: 0.7, lineHeight: 1.7, fontStyle: "italic" }}>
-            {loveLines.map((l, i) => <div key={i}>{l || <br />}</div>)}
-          </div>
-        </div>
-      ),
-    },
-    {
-      id: "story",
-      title: "Story format",
-      desc: "Instagram 9:16",
-      content: c => (
-        <div className="template-preview template-preview-story" style={{ background: c.bg, color: c.text }}>
-          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "14px", fontWeight: "bold", marginBottom: "6px", textAlign: "center" }}>{poem.title}</div>
-          <div style={{ fontFamily: "'Playfair Display',serif", fontSize: "12px", lineHeight: 1.8, fontStyle: "italic", textAlign: "center" }}>
-            {storyLines.map((l, i) => <div key={i}>{l || <br />}</div>)}
-          </div>
-          <div style={{ fontSize: "9px", opacity: 0.6, textAlign: "center", marginTop: "12px" }}>— {author.name}</div>
-        </div>
-      ),
-    },
-    ...CREATIVE_LAYOUTS.map(layout => ({
-      ...layout,
-      content: colors => (
-        <CreativeLayoutPreview
-          template={layout.id}
-          colors={colors}
-          poem={poem}
-          showAuthor
-          displayAuthor={author.name}
-        />
-      ),
-    })),
-  ]
 
   return (
     <div
@@ -248,101 +190,47 @@ export default function ExportModal({ poem, author, onClose }) {
         </div>
 
         <div className="export-modal-body">
-          <div className="template-carousel" style={{
-            display: "flex",
-            overflowX: "auto",
-            gap: "16px",
-            paddingBottom: "16px",
-            scrollSnapType: "x mandatory",
-            scrollbarWidth: "none",
-            WebkitOverflowScrolling: "touch",
-          }}>
-            {templates.map(tmpl => {
-              const isSelected = selectedTemplate === tmpl.id
-              const previewColors = isSelected ? currentColors : templateColors[tmpl.id][0]
-              return (
-                <div
-                  key={tmpl.id}
-                  className={`template-card ${isSelected ? "selected" : ""}`}
-                  onClick={() => handleTemplateSelect(tmpl.id)}
-                  tabIndex={0}
-                  role="button"
-                  aria-pressed={isSelected}
-                  onKeyDown={e => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault()
-                      handleTemplateSelect(tmpl.id)
-                    }
-                  }}
-                  style={{ flex: "0 0 220px", scrollSnapAlign: "start" }}
-                >
-                  {tmpl.content(previewColors)}
-                  <div className="template-info">
-                    <div>
-                      <div className="template-info-name">{tmpl.title}</div>
-                      <div className="template-info-desc">{tmpl.desc}</div>
-                    </div>
-                    {isSelected ? (
-                      <div className="card-palette" style={{ display: "flex", gap: "6px", flexWrap: "wrap", maxWidth: "72px" }}>
-                        {templateColors[tmpl.id].map((c, idx) => (
-                          <button type="button"
-                            key={idx}
-                            className={styles.swatch}
-                            aria-label={`${tmpl.title}: ${c.label || `Palette ${idx + 1}`}`}
-                            aria-pressed={idx === colorIndex}
-                            onKeyDown={e => e.stopPropagation()}
-                            onClick={e => { e.stopPropagation(); setColorIndex(idx) }}
-                            style={{
-                              background: c.bg,
-                              border: `1px solid ${idx === colorIndex ? "var(--accent)" : c.text}`,
-                              opacity: idx === colorIndex ? "1" : "0.6",
-                              width: "18px",
-                              height: "18px",
-                              borderRadius: "50%",
-                              cursor: "pointer",
-                              boxShadow: idx === colorIndex ? "0 0 0 2px var(--bg-card)" : "none",
-                            }}
-                          />
-                        ))}
-                      </div>
-                    ) : (
-                      <i className="ti ti-download" style={{ fontSize: "14px", color: "var(--text-tertiary)" }} aria-hidden="true" />
-                    )}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-          
-          <div style={{ marginTop: "16px", padding: "16px", background: "var(--bg-elevated)", borderRadius: "12px", border: "1px solid var(--border-color)" }}>
-            <h3 style={{ fontSize: "14px", marginBottom: "12px", fontFamily: "'Inter', sans-serif" }}>Dimensions / Viewport (px)</h3>
-            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap", marginBottom: "12px" }}>
-              {SIZE_PRESETS.map(preset => (
-                <button 
-                  key={preset.id}
-                  onClick={() => handleSizePresetSelect(preset.id)}
-                  className={`btn ${selectedSizeId === preset.id ? "btn-primary" : "btn-ghost"}`}
-                  style={{ fontSize: "12px", padding: "6px 10px", minHeight: "28px" }}
-                >
-                  {preset.name}
-                </button>
-              ))}
-            </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-              <label style={{ fontSize: "13px", color: "var(--text-secondary)" }}>Width:</label>
-              <input 
-                type="number" 
-                value={customWidth} 
-                onChange={(e) => {
-                  setCustomWidth(e.target.value)
-                  setSelectedSizeId("custom")
-                }}
-                className="input-field"
-                style={{ width: "100px", padding: "6px 8px", fontSize: "13px", minHeight: "32px", background: "var(--bg-base)" }}
-              />
-              <span style={{ fontSize: "13px", color: "var(--text-tertiary)" }}>px</span>
-            </div>
-          </div>
+          <ExportTemplateList
+            poem={poem}
+            templateColors={templateColors}
+            selectedTemplate={selectedTemplate}
+            colorIndex={colorIndex}
+            onSelectTemplate={handleTemplateSelect}
+            onSelectColor={setColorIndex}
+            showAuthor={showAuthor}
+            displayAuthor={customAuthor}
+            showTitle={showTitle}
+            titlePosition={titlePosition}
+            showDecorText={showDecorText}
+            customDecorTexts={customDecorTexts}
+            cardWidth={220}
+          />
+
+          <ExportCustomizePanel
+            showTitle={showTitle}
+            onToggleTitle={setShowTitle}
+            titlePosition={titlePosition}
+            onChangeTitlePosition={setTitlePosition}
+            hasDecorText={hasDecorText}
+            showDecorText={showDecorText}
+            onToggleDecorText={setShowDecorText}
+            decorText={currentDecorText}
+            defaultDecorText={activeMeta.defaultDecorText || ""}
+            onChangeDecorText={handleDecorTextChange}
+            onResetDecorText={handleDecorTextReset}
+            showAuthor={showAuthor}
+            onToggleAuthor={setShowAuthor}
+            customAuthor={customAuthor}
+            onChangeCustomAuthor={setCustomAuthor}
+            selectedSizeId={selectedSizeId}
+            onSelectSizePreset={handleSizePresetSelect}
+            customWidth={customWidth}
+            onChangeCustomWidth={(val) => {
+              setCustomWidth(val)
+              setSelectedSizeId("custom")
+            }}
+            compact
+          />
         </div>
 
         <div className="export-modal-footer" style={{ display: "flex", flexWrap: "wrap", justifyContent: "flex-end", gap: "8px" }}>
@@ -360,17 +248,23 @@ export default function ExportModal({ poem, author, onClose }) {
           </button>
         </div>
       </div>
-      
+
       {/* Hidden container for rendering exact DOM to image */}
       <div style={{ position: "fixed", top: "-10000px", left: "-10000px", zIndex: -1 }}>
         <div ref={exportContainerRef}>
-          <ExportNode 
-            poem={poem} 
-            author={author} 
-            template={selectedTemplate} 
-            colors={currentColors} 
+          <ExportNode
+            poem={poem}
+            author={author}
+            template={selectedTemplate}
+            colors={currentColors}
             width={numericWidth}
             height={numericHeight}
+            showAuthor={showAuthor}
+            displayAuthor={customAuthor}
+            showTitle={showTitle}
+            titlePosition={titlePosition}
+            showDecorText={showDecorText}
+            decorText={currentDecorText}
           />
         </div>
       </div>

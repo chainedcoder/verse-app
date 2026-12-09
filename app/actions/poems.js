@@ -4,7 +4,43 @@ import { auth } from "@/auth"
 import { prisma } from "@/lib/prisma"
 import { redirect } from "next/navigation"
 import { revalidatePath } from "next/cache"
+import { cookies } from "next/headers"
 import { uploadFileToS3 } from "@/lib/s3"
+import { ANON_SHARE_COOKIE, addAnonShareId, signAnonShareIds, verifyAnonShareIds } from "@/lib/anonShareAuth"
+
+async function getOwnedAnonShareIds() {
+  try {
+    const cookieStore = await cookies()
+    const raw = cookieStore.get(ANON_SHARE_COOKIE)?.value
+    return verifyAnonShareIds(raw)
+  } catch {
+    return []
+  }
+}
+
+async function recordOwnedAnonShareId(poemId) {
+  try {
+    const cookieStore = await cookies()
+    const existing = verifyAnonShareIds(cookieStore.get(ANON_SHARE_COOKIE)?.value)
+    const updated = addAnonShareId(existing, poemId)
+    cookieStore.set(ANON_SHARE_COOKIE, signAnonShareIds(updated), {
+      httpOnly: true,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 60 * 60 * 24 * 7,
+      secure: process.env.NODE_ENV === "production",
+    })
+  } catch {
+    // Ignore cookie errors outside of a request context (e.g., unit tests)
+  }
+}
+
+async function canModifyAnonShare(poem, session) {
+  if (!poem || poem.status !== "ANON_SHARE") return false
+  if (session?.user?.id && poem.authorId === session.user.id) return true
+  const ownedIds = await getOwnedAnonShareIds()
+  return ownedIds.includes(poem.id)
+}
 
 export async function createPoem(formData) {
   const session = await auth()
@@ -216,8 +252,31 @@ export async function restorePoem(poemId) {
   return { success: true }
 }
 
-export async function createAnonShare({ title, fullText, customAuthorName }) {
+export async function createAnonShare({ title, fullText, customAuthorName, poemId }) {
   const session = await auth()
+  const cleanTitle = title?.trim() || "Untitled"
+  const cleanText = fullText?.trim() || ""
+  const cleanAuthor = customAuthorName?.trim() || "Anonymous"
+  const excerpt = cleanText.split("\n").slice(0, 2).join("\n")
+
+  if (poemId) {
+    const existing = await prisma.poem.findUnique({ where: { id: poemId } })
+    if (existing && (await canModifyAnonShare(existing, session))) {
+      const updated = await prisma.poem.update({
+        where: { id: poemId },
+        data: {
+          title: cleanTitle,
+          excerpt,
+          fullText: cleanText,
+          customAuthorName: cleanAuthor,
+        }
+      })
+      revalidatePath(`/export/${updated.id}`)
+      revalidatePath(`/poem/${updated.id}`)
+      return { poemId: updated.id, updated: true }
+    }
+  }
+
   let authorId = session?.user?.id
 
   if (!authorId) {
@@ -234,21 +293,76 @@ export async function createAnonShare({ title, fullText, customAuthorName }) {
     authorId = guestUser.id
   }
 
-  const excerpt = fullText.split("\n").slice(0, 2).join("\n")
-
   const poem = await prisma.poem.create({
     data: {
-      title: title || "Untitled",
+      title: cleanTitle,
       excerpt,
-      fullText,
+      fullText: cleanText,
       status: "ANON_SHARE",
       isPrivate: false,
-      customAuthorName: customAuthorName || "Anonymous",
+      customAuthorName: cleanAuthor,
       authorId
     }
   })
 
-  return { poemId: poem.id }
+  await recordOwnedAnonShareId(poem.id)
+  return { poemId: poem.id, updated: false }
+}
+
+export async function updateAnonShare(poemId, { title, fullText, customAuthorName }) {
+  if (!poemId) return { error: "Poem ID is required" }
+
+  const session = await auth()
+  const existing = await prisma.poem.findUnique({ where: { id: poemId } })
+  if (!existing || !(await canModifyAnonShare(existing, session))) {
+    return { error: "Unauthorized" }
+  }
+
+  const cleanTitle = title?.trim() || "Untitled"
+  const cleanText = fullText?.trim() || ""
+  const cleanAuthor = customAuthorName?.trim() || "Anonymous"
+  const excerpt = cleanText.split("\n").slice(0, 2).join("\n")
+
+  const updated = await prisma.poem.update({
+    where: { id: poemId },
+    data: {
+      title: cleanTitle,
+      excerpt,
+      fullText: cleanText,
+      customAuthorName: cleanAuthor,
+    }
+  })
+
+  revalidatePath(`/export/${updated.id}`)
+  revalidatePath(`/poem/${updated.id}`)
+  return { poemId: updated.id, updated: true }
+}
+
+export async function getEditableAnonShare(poemId) {
+  if (!poemId) return { error: "Poem ID is required" }
+  const session = await auth()
+  const poem = await prisma.poem.findUnique({
+    where: { id: poemId },
+    select: {
+      id: true,
+      title: true,
+      fullText: true,
+      customAuthorName: true,
+      status: true,
+      authorId: true,
+    }
+  })
+  if (!poem || !(await canModifyAnonShare(poem, session))) {
+    return { error: "Unauthorized" }
+  }
+  return {
+    poem: {
+      id: poem.id,
+      title: poem.title,
+      fullText: poem.fullText,
+      customAuthorName: poem.customAuthorName === "Anonymous" ? "" : (poem.customAuthorName || ""),
+    }
+  }
 }
 
 export async function claimAnonShare(poemId) {

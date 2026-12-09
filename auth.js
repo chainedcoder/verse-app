@@ -7,6 +7,12 @@ import { prisma } from "@/lib/prisma"
 import bcrypt from "bcryptjs"
 
 import speakeasy from "speakeasy"
+import { validateOAuthSignIn } from "@/lib/authErrors"
+import { normalizeAuthUrlEnv } from "@/lib/authUrl"
+
+// An http:// AUTH_URL on a public host makes Google reject the callback
+// (redirect_uri_mismatch), so force https before Auth.js reads it.
+normalizeAuthUrlEnv()
 
 const getDbSession = async (sessionId) => {
   return await prisma.session.findUnique({
@@ -17,14 +23,25 @@ const getDbSession = async (sessionId) => {
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: PrismaAdapter(prisma),
   session: { strategy: "jwt" },
+  trustHost: true,
+  pages: {
+    signIn: "/login",
+    error: "/login",
+  },
   providers: [
     GitHubProvider({
-      clientId: process.env.GITHUB_CLIENT_ID,
-      clientSecret: process.env.GITHUB_CLIENT_SECRET,
+      clientId: process.env.GITHUB_CLIENT_ID || process.env.AUTH_GITHUB_ID,
+      clientSecret: process.env.GITHUB_CLIENT_SECRET || process.env.AUTH_GITHUB_SECRET,
     }),
     GoogleProvider({
-      clientId: process.env.GOOGLE_CLIENT_ID,
-      clientSecret: process.env.GOOGLE_CLIENT_SECRET,
+      clientId: process.env.GOOGLE_CLIENT_ID || process.env.AUTH_GOOGLE_ID,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET || process.env.AUTH_GOOGLE_SECRET,
+      allowDangerousEmailAccountLinking: true,
+      authorization: {
+        params: {
+          prompt: "select_account",
+        },
+      },
     }),
     CredentialsProvider({
       name: "Credentials",
@@ -203,20 +220,34 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     })
   ],
   callbacks: {
+    async signIn({ account, profile }) {
+      return validateOAuthSignIn({
+        account,
+        profile,
+        findUserByEmail: (email) =>
+          prisma.user.findUnique({ where: { email } }),
+        updateUser: (id, data) =>
+          prisma.user.update({ where: { id }, data }),
+      })
+    },
     async jwt({ token, user, trigger, session }) {
       if (user) {
         token.sub = user.id
         // Create a DB session manually for tracking and revoking
         const expires = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000)
         const sessionToken = crypto.randomUUID()
-        token.sessionId = sessionToken
-        await prisma.session.create({
-          data: {
-            sessionToken,
-            userId: user.id,
-            expires
-          }
-        })
+        try {
+          await prisma.session.create({
+            data: {
+              sessionToken,
+              userId: user.id,
+              expires
+            }
+          })
+          token.sessionId = sessionToken
+        } catch (error) {
+          console.error("Error creating tracked DB session:", error)
+        }
       }
       
       // Dynamically load user role from the database to support elevation
